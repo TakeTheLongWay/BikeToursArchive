@@ -8,6 +8,7 @@ from flask import Blueprint, current_app, jsonify, redirect, render_template, re
 from datetime import date, datetime
 from ..db.database import HOMEBASE_SETTINGS, mysql_connection_wrapper
 from ..services.biketracker_source import BikeTrackerSourceError, get_source
+from ..services.power_estimate import estimate_avg_watts
 from ..services.track_files import load_track_data, track_extension
 from ..utils import build_gpx_path, format_date_display, format_duration_hm
 
@@ -627,6 +628,46 @@ def collection_image(cursor, collection_id):
     )
 
 
+# Körpergewicht für die Leistungsschätzung (Appsettings, Schlüssel historisch "rider_wight")
+RIDER_WEIGHT_KEYS = ("rider_weight", "rider_wight")
+DEFAULT_RIDER_WEIGHT_KG = 80.0
+
+
+def _load_rider_weight(cursor):
+    cursor.execute(
+        "SELECT setting_key, setting_value FROM appsettings WHERE setting_key IN (%s, %s)",
+        RIDER_WEIGHT_KEYS,
+    )
+    values = {row["setting_key"]: row["setting_value"] for row in cursor.fetchall()}
+    for key in RIDER_WEIGHT_KEYS:
+        try:
+            weight = float(str(values[key]).strip().replace(",", "."))
+        except (KeyError, ValueError):
+            continue
+        if weight > 0:
+            return weight
+    return DEFAULT_RIDER_WEIGHT_KG
+
+
+def _ensure_calories_calc(cursor, row, track_path):
+    """Fehlen die berechneten Kalorien (keine Leistungsmessung), Ø Leistung aus dem Track schätzen
+    und speichern; MySQL berechnet calories_calc daraus neu. Liefert die (neue) Zeile."""
+    if row.get("calories_calc") is not None or not track_path:
+        return row
+
+    time_base_s = row.get("moving_time_s") or row.get("elapsed_time_s")
+    watts = estimate_avg_watts(track_path, row.get("activity_type"), _load_rider_weight(cursor), time_base_s)
+    if watts is None:
+        return row
+
+    cursor.execute(
+        "UPDATE activities SET avg_watts_est = %s WHERE activity_id = %s",
+        (watts, row["activity_id"]),
+    )
+    cursor.execute("SELECT * FROM activities WHERE activity_id = %s", (row["activity_id"],))
+    return cursor.fetchone() or row
+
+
 @pages_bp.route("/tour/<int:tour_id>", methods=["GET"])
 @mysql_connection_wrapper
 def tour_detail(cursor, tour_id):
@@ -679,6 +720,7 @@ def tour_detail(cursor, tour_id):
         import os
         if os.path.exists(track_path):
             coords, total_ascent_m = load_track_data(track_path)
+            row = _ensure_calories_calc(cursor, row, track_path)
 
     # Dictionary-Keys an detail.html angepasst
     tour_data = {
@@ -699,6 +741,8 @@ def tour_detail(cursor, tour_id):
         "max_cadence_rpm": row.get("max_cadence_rpm"),
         "calories": row.get("calories"),
         "calories_calc": row.get("calories_calc"),
+        # Ohne gemessene Leistung beruhen die berechneten Kalorien auf der geschätzten Leistung
+        "calories_estimated": not row.get("avg_watts") and bool(row.get("avg_watts_est")),
         "min_elevation_m": row.get("min_elevation_m"),
         "max_elevation_m": row.get("max_elevation_m"),
         "device_name": row.get("device_name"),
@@ -708,6 +752,8 @@ def tour_detail(cursor, tour_id):
         "next_id": next_row["activity_id"] if next_row else None,
         "has_media": bool(_tour_media_filenames(row.get("media"))),
         "coords": coords, # Coords direkt ins Tour-Objekt für das Template
+        # Kürzen nur bei gefahrenen Touren mit Trackdatei und genug Punkten
+        "can_trim": len(coords) > 2,
     }
 
     return render_template(

@@ -275,6 +275,179 @@
             width: 100% !important;
             height: 100% !important;
         }
+
+        /* Regler "Kürzen": zwei Griffe, die von links (Anfang) bzw. rechts (Ende) nach innen gezogen werden */
+        :root {
+            --trim-thumb-width: 14px;
+        }
+
+        #trimBar {
+            flex: 0 0 auto;
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            margin: 5px 0 0 calc(var(--tour-sidebar-width) + var(--tour-column-gap));
+            padding: 6px 12px;
+            background: #fff;
+            border-radius: 12px;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.05);
+        }
+
+        #trimBar.disabled {
+            opacity: 0.5;
+        }
+
+        .trim-label {
+            flex: 0 0 auto;
+            font-size: 13px;
+            font-weight: 700;
+            color: #1C3F75;
+        }
+
+        .trim-slider {
+            position: relative;
+            flex: 1 1 auto;
+            min-width: 120px;
+            height: 22px;
+        }
+
+        /* Grundlinie = weggeschnittener Teil, blaue Linie = verbleibender Teil */
+        .trim-track,
+        .trim-range {
+            position: absolute;
+            top: 9px;
+            height: 4px;
+            border-radius: 2px;
+        }
+
+        .trim-track {
+            left: calc(var(--trim-thumb-width) / 2);
+            right: calc(var(--trim-thumb-width) / 2);
+            background: #dde4f0;
+        }
+
+        .trim-range {
+            background: #4B77BE;
+        }
+
+        .trim-slider input[type="range"] {
+            position: absolute;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            margin: 0;
+            background: none;
+            pointer-events: none;
+            -webkit-appearance: none;
+            appearance: none;
+        }
+
+        .trim-slider input[type="range"]::-webkit-slider-runnable-track {
+            background: none;
+        }
+
+        .trim-slider input[type="range"]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            pointer-events: auto;
+            width: var(--trim-thumb-width);
+            height: 22px;
+            border-radius: 4px;
+            border: 2px solid #fff;
+            background: #4B77BE;
+            box-shadow: 0 1px 3px rgba(0,0,0,0.35);
+            cursor: ew-resize;
+        }
+
+        .trim-slider input[type="range"]::-moz-range-thumb {
+            pointer-events: auto;
+            box-sizing: border-box;
+            width: var(--trim-thumb-width);
+            height: 22px;
+            border-radius: 4px;
+            border: 2px solid #fff;
+            background: #4B77BE;
+            box-shadow: 0 1px 3px rgba(0,0,0,0.35);
+            cursor: ew-resize;
+        }
+
+        .trim-slider input[type="range"]:focus-visible::-webkit-slider-thumb {
+            outline: 2px solid #E8590C;
+        }
+
+        .trim-slider input[type="range"]:focus-visible::-moz-range-thumb {
+            outline: 2px solid #E8590C;
+        }
+
+        .trim-slider input[type="range"]:disabled::-webkit-slider-thumb {
+            background: #c5cfe0;
+            cursor: default;
+        }
+
+        .trim-slider input[type="range"]:disabled::-moz-range-thumb {
+            background: #c5cfe0;
+            cursor: default;
+        }
+
+        .trim-info {
+            flex: 0 1 auto;
+            min-width: 0;
+            font-size: 12px;
+            color: #666;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .trim-info.active {
+            color: #E8590C;
+            font-weight: 600;
+        }
+
+        #trimDialog {
+            width: 380px;
+            padding: 16px;
+            border: none;
+            border-radius: 12px;
+            box-shadow: 0 4px 16px rgba(0,0,0,0.2);
+        }
+
+        #trimDialog::backdrop {
+            background: rgba(0,0,0,0.25);
+        }
+
+        #trimDialog h2 {
+            margin: 0 0 8px;
+            font-size: 16px;
+            color: #1C3F75;
+        }
+
+        #trimDialog p {
+            margin: 0 0 6px;
+            font-size: 13px;
+            color: #444;
+        }
+
+        #trimDialog .trim-dialog-note {
+            font-size: 12px;
+            color: #888;
+        }
+
+        .dialogButtons {
+            display: flex;
+            justify-content: flex-end;
+            gap: 6px;
+            margin-top: 12px;
+        }
+
+        .dialogButtons button {
+            padding: 6px 14px;
+            font-size: 13px;
+        }
+
+        .dialogButtons .cancel {
+            background-color: #e8eef8;
+            color: #1C3F75;
+        }
     </style>
 </head>
 <body>
@@ -335,6 +508,33 @@
         </div>
     </div>
 
+    {% set trim_max = (tour.coords | length) - 1 if tour.can_trim else 1 %}
+    <div id="trimBar" class="{% if not tour.can_trim %}disabled{% endif %}"
+         title="{% if tour.can_trim %}Griffe nach innen ziehen: links kürzt den Anfang, rechts das Ende · Enter übernimmt · Esc setzt zurück{% else %}Nur bei gefahrenen Touren mit Trackdatei verfügbar{% endif %}">
+        <span class="trim-label">Kürzen</span>
+        <div class="trim-slider">
+            <div class="trim-track"></div>
+            <div class="trim-range" id="trimRange"></div>
+            <input type="range" id="trimStart" min="0" max="{{ trim_max }}" value="0" step="1"
+                   aria-label="Anfang der Tour kürzen" {% if not tour.can_trim %}disabled{% endif %}>
+            <input type="range" id="trimEnd" min="0" max="{{ trim_max }}" value="{{ trim_max }}" step="1"
+                   aria-label="Ende der Tour kürzen" {% if not tour.can_trim %}disabled{% endif %}>
+        </div>
+        <span id="trimInfo" class="trim-info">{% if tour.can_trim %}Griffe nach innen ziehen{% else %}Nur bei gefahrenen Touren{% endif %}</span>
+    </div>
+
+    <dialog id="trimDialog">
+        <form method="dialog">
+            <h2>Tour kürzen</h2>
+            <p id="trimDialogText"></p>
+            <p class="trim-dialog-note">Die Tourdatei wird überschrieben und die Werte der Tour neu berechnet. Die ursprüngliche Datei bleibt als Sicherung (.orig) erhalten.</p>
+            <div class="dialogButtons">
+                <button type="button" class="cancel" id="btnTrimCancel">Abbrechen</button>
+                <button type="button" id="btnTrimConfirm">Zuschneiden</button>
+            </div>
+        </form>
+    </dialog>
+
     <div id="tourLayout">
         <div id="tourSidebar">
         {# Eine Zeile der Werteliste; ohne Wert (None/leer) steht "n/a" und keine Einheit #}
@@ -368,8 +568,13 @@
             {{ stat("Max. Trittfrequenz", tour.max_cadence_rpm, "U/min") }}
             {# 0 kcal bedeutet: kein Wert erfasst #}
             {{ stat("Kalorien", tour.calories or none, "kcal") }}
-            {# Aus Ø Leistung und Fahrzeit berechnet (Watt * Sekunden / 1000) #}
-            {{ stat("Kalorien (berechnet)", tour.calories_calc or none, "kcal") }}
+            {# Aus Ø Leistung und Fahrzeit berechnet (Watt * Sekunden / 1000); ohne Leistungsmessung
+               mit der aus dem Track geschätzten Leistung #}
+            {% if tour.calories_estimated %}
+                {{ stat("Kalorien (geschätzt)", tour.calories_calc or none, "kcal", extra_class="tour-stat-estimated") }}
+            {% else %}
+                {{ stat("Kalorien (berechnet)", tour.calories_calc or none, "kcal") }}
+            {% endif %}
             {% if tour.min_elevation_m is not none and tour.max_elevation_m is not none %}
                 {{ stat("Höhe", "%d – %d" | format((tour.min_elevation_m | float) | round | int, (tour.max_elevation_m | float) | round | int), "m") }}
             {% else %}
@@ -416,18 +621,28 @@
             attribution: "&copy; OpenStreetMap contributors"
         }).addTo(map);
 
+        // Kürzen: behaltener Bereich als Indizes in coords (einschließlich); null = keine Vorschau
+        const trim = { start: 0, end: coords.length - 1 };
+        let trimPreview = null;
+        let elevationChart = null;
+        let updateTrimPreview = null;
+
         if (!hasCoords) {
             setTimeout(() => map.invalidateSize(), 0);
         } else {
             let drawCoords = coords;
+            // Index in coords je gezeichnetem Punkt
+            let drawIndex = coords.map((_, index) => index);
             const maxPoints = 5000;
 
             if (coords.length > maxPoints) {
                 const step = Math.ceil(coords.length / maxPoints);
                 const reduced = [];
+                const reducedIndex = [];
 
                 for (let i = 0; i < coords.length; i += step) {
                     reduced.push(coords[i]);
+                    reducedIndex.push(i);
                 }
 
                 const last = coords[coords.length - 1];
@@ -437,9 +652,22 @@
                     reduced[reduced.length - 1][1] !== last[1]
                 ) {
                     reduced.push(last);
+                    reducedIndex.push(coords.length - 1);
                 }
 
                 drawCoords = reduced;
+                drawIndex = reducedIndex;
+            }
+
+            // Position des ersten gezeichneten Punkts, der nicht vor coords[index] liegt
+            function drawPositionFor(index) {
+                let low = 0;
+                let high = drawIndex.length - 1;
+                while (low < high) {
+                    const mid = (low + high) >> 1;
+                    if (drawIndex[mid] < index) low = mid + 1; else high = mid;
+                }
+                return low;
             }
 
             const elevationData = drawCoords.map(p => p[2]);
@@ -496,12 +724,36 @@
                 }
             };
 
+            // Beim Kürzen die weggeschnittenen Bereiche im Höhenprofil abdecken
+            const trimShadePlugin = {
+                id: "trimShade",
+                afterDatasetsDraw(chart) {
+                    if (!trimPreview) return;
+                    const { left, right, top, bottom } = chart.chartArea;
+                    const xScale = chart.scales.x;
+                    const startX = xScale.getPixelForValue(drawPositionFor(trimPreview.start));
+                    const endX = xScale.getPixelForValue(drawPositionFor(trimPreview.end));
+                    const c = chart.ctx;
+                    c.save();
+                    c.fillStyle = "rgba(120, 130, 150, 0.35)";
+                    if (startX > left) c.fillRect(left, top, startX - left, bottom - top);
+                    if (endX < right) c.fillRect(endX, top, right - endX, bottom - top);
+                    c.strokeStyle = "#E8590C";
+                    c.lineWidth = 2;
+                    c.beginPath();
+                    if (startX > left) { c.moveTo(startX, top); c.lineTo(startX, bottom); }
+                    if (endX < right) { c.moveTo(endX, top); c.lineTo(endX, bottom); }
+                    c.stroke();
+                    c.restore();
+                }
+            };
+
             const chartCanvas = document.getElementById("myChart");
             chartCanvas.addEventListener("mouseleave", hideHoverMarker);
 
             const ctx = chartCanvas.getContext("2d");
-            new Chart(ctx, {
-                plugins: [hoverLinePlugin],
+            elevationChart = new Chart(ctx, {
+                plugins: [hoverLinePlugin, trimShadePlugin],
                 type: "line",
                 data: {
                     labels: labels,
@@ -549,11 +801,215 @@
             });
 
             const poly = L.polyline(drawCoords, { weight: 4 }).addTo(map);
+            // Weggeschnittene Teile grau gestrichelt, nur während der Vorschau sichtbar
+            const cutStyle = { weight: 4, color: "#8a94a6", opacity: 0.8, dashArray: "6 6" };
+            const cutStartLine = L.polyline([], cutStyle);
+            const cutEndLine = L.polyline([], cutStyle);
+            const trimMarkerStyle = { radius: 6, color: "#fff", weight: 2, fillColor: "#E8590C", fillOpacity: 1 };
+            const trimStartMarker = L.circleMarker([0, 0], trimMarkerStyle);
+            const trimEndMarker = L.circleMarker([0, 0], trimMarkerStyle);
+
+            function showLayer(layer, visible) {
+                if (visible && !map.hasLayer(layer)) layer.addTo(map);
+                if (!visible && map.hasLayer(layer)) map.removeLayer(layer);
+            }
+
+            // Gezeichnete Punkte im Bereich [from, to] von coords, Randpunkte exakt
+            function drawSlice(from, to) {
+                const points = [coords[from]];
+                for (let i = drawPositionFor(from); i < drawIndex.length && drawIndex[i] < to; i++) {
+                    if (drawIndex[i] > from) points.push(drawCoords[i]);
+                }
+                points.push(coords[to]);
+                return points.map(p => [p[0], p[1]]);
+            }
+
+            updateTrimPreview = function () {
+                const last = coords.length - 1;
+                const startCut = trimPreview && trimPreview.start > 0;
+                const endCut = trimPreview && trimPreview.end < last;
+
+                poly.setLatLngs(trimPreview ? drawSlice(trimPreview.start, trimPreview.end) : drawCoords);
+                if (startCut) {
+                    cutStartLine.setLatLngs(drawSlice(0, trimPreview.start));
+                    trimStartMarker.setLatLng(coords[trimPreview.start].slice(0, 2));
+                }
+                if (endCut) {
+                    cutEndLine.setLatLngs(drawSlice(trimPreview.end, last));
+                    trimEndMarker.setLatLng(coords[trimPreview.end].slice(0, 2));
+                }
+                showLayer(cutStartLine, startCut);
+                showLayer(cutEndLine, endCut);
+                showLayer(trimStartMarker, startCut);
+                showLayer(trimEndMarker, endCut);
+                poly.bringToFront();
+                elevationChart.draw();
+            };
 
             setTimeout(() => {
                 map.invalidateSize();
                 map.fitBounds(poly.getBounds(), { padding: [20, 20] });
             }, 0);
+        }
+
+        setupTrimming();
+
+        function setupTrimming() {
+            const trimBar = document.getElementById("trimBar");
+            const startInput = document.getElementById("trimStart");
+            const endInput = document.getElementById("trimEnd");
+            const rangeEl = document.getElementById("trimRange");
+            const infoEl = document.getElementById("trimInfo");
+            const dialog = document.getElementById("trimDialog");
+            const dialogText = document.getElementById("trimDialogText");
+            const confirmButton = document.getElementById("btnTrimConfirm");
+            const cancelButton = document.getElementById("btnTrimCancel");
+
+            if (trimBar.classList.contains("disabled") || coords.length < 3) {
+                return;
+            }
+
+            const last = coords.length - 1;
+            const thumbWidth = 14;
+
+            // Zurückgelegte Strecke (km) bis zu jedem Punkt von coords
+            const cumulativeKm = [0];
+            for (let i = 1; i < coords.length; i++) {
+                const [lat1, lon1] = coords[i - 1];
+                const [lat2, lon2] = coords[i];
+                const a = Math.sin(toRadians(lat2 - lat1) / 2) ** 2
+                    + Math.cos(toRadians(lat1)) * Math.cos(toRadians(lat2)) * Math.sin(toRadians(lon2 - lon1) / 2) ** 2;
+                cumulativeKm.push(cumulativeKm[i - 1] + 6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
+            }
+            const totalKm = cumulativeKm[last];
+
+            function toRadians(deg) {
+                return deg * Math.PI / 180;
+            }
+
+            function formatKm(value) {
+                return value.toFixed(1).replace(".", ",") + " km";
+            }
+
+            function isTrimming() {
+                return trim.start > 0 || trim.end < last;
+            }
+
+            function thumbCenter(value) {
+                const fraction = value / last;
+                return `calc(${fraction * 100}% + ${thumbWidth / 2 - fraction * thumbWidth}px)`;
+            }
+
+            function render() {
+                startInput.value = trim.start;
+                endInput.value = trim.end;
+                rangeEl.style.left = thumbCenter(trim.start);
+                rangeEl.style.right = `calc(100% - ${thumbCenter(trim.end)})`;
+                // Liegen beide Griffe rechts, muss der linke oben liegen, damit er greifbar bleibt
+                startInput.style.zIndex = trim.start > last / 2 ? 2 : 1;
+                endInput.style.zIndex = trim.start > last / 2 ? 1 : 2;
+
+                if (isTrimming()) {
+                    const cutStartKm = cumulativeKm[trim.start];
+                    const cutEndKm = totalKm - cumulativeKm[trim.end];
+                    const parts = [];
+                    if (trim.start > 0) parts.push(`Anfang −${formatKm(cutStartKm)}`);
+                    if (trim.end < last) parts.push(`Ende −${formatKm(cutEndKm)}`);
+                    parts.push(`verbleibend ${formatKm(totalKm - cutStartKm - cutEndKm)}`);
+                    infoEl.textContent = parts.join(" · ") + " · Enter zum Zuschneiden";
+                    infoEl.classList.add("active");
+                    trimPreview = { start: trim.start, end: trim.end };
+                } else {
+                    infoEl.textContent = "Griffe nach innen ziehen";
+                    infoEl.classList.remove("active");
+                    trimPreview = null;
+                }
+                if (updateTrimPreview) updateTrimPreview();
+            }
+
+            function reset() {
+                trim.start = 0;
+                trim.end = last;
+                render();
+            }
+
+            // Mindestens zwei Punkte bleiben übrig
+            startInput.addEventListener("input", () => {
+                trim.start = Math.min(Number(startInput.value), trim.end - 1);
+                render();
+            });
+
+            endInput.addEventListener("input", () => {
+                trim.end = Math.max(Number(endInput.value), trim.start + 1);
+                render();
+            });
+
+            function openDialog() {
+                const cutStartKm = cumulativeKm[trim.start];
+                const cutEndKm = totalKm - cumulativeKm[trim.end];
+                const parts = [];
+                if (trim.start > 0) parts.push(`am Anfang um ${formatKm(cutStartKm)}`);
+                if (trim.end < last) parts.push(`am Ende um ${formatKm(cutEndKm)}`);
+                dialogText.textContent = `Die Tour wird ${parts.join(" und ")} gekürzt. `
+                    + `Verbleibende Strecke: ca. ${formatKm(totalKm - cutStartKm - cutEndKm)}.`;
+                confirmButton.disabled = false;
+                cancelButton.disabled = false;
+                dialog.showModal();
+                confirmButton.focus();
+            }
+
+            cancelButton.addEventListener("click", () => {
+                dialog.close();
+                reset();
+            });
+
+            // Esc im Dialog wirkt wie Abbrechen
+            dialog.addEventListener("cancel", (event) => {
+                event.preventDefault();
+                if (!confirmButton.disabled) {
+                    dialog.close();
+                    reset();
+                }
+            });
+
+            confirmButton.addEventListener("click", async () => {
+                confirmButton.disabled = true;
+                cancelButton.disabled = true;
+                try {
+                    const response = await fetch(`/api/tours/${ {{ tour.id|tojson }} }/trim`, {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ start: trim.start, end: trim.end, count: coords.length })
+                    });
+                    const result = await response.json().catch(() => ({}));
+                    if (!response.ok || result.status !== "ok") {
+                        throw new Error(result.message || result.error || "Kürzen fehlgeschlagen.");
+                    }
+                    window.location.reload();
+                } catch (error) {
+                    alert(error.message || "Die Tour konnte nicht gekürzt werden.");
+                    dialog.close();
+                    confirmButton.disabled = false;
+                    cancelButton.disabled = false;
+                }
+            });
+
+            // Enter übernimmt die Kürzung (Dialog), Esc setzt den Regler zurück;
+            // nicht beim Umbenennen oder in der Bike-Auswahl
+            document.addEventListener("keydown", (event) => {
+                if (dialog.open || !isTrimming()) return;
+                if (event.target.closest("#tourNameInput, select, textarea, [contenteditable='true']")) return;
+
+                if (event.key === "Enter") {
+                    event.preventDefault();
+                    openDialog();
+                } else if (event.key === "Escape") {
+                    event.preventDefault();
+                    reset();
+                }
+            });
+
+            render();
         }
 
         const tourNameEl = document.getElementById("tourNameValue");

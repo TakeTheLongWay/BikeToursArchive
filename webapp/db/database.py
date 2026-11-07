@@ -119,23 +119,40 @@ def _ensure_tcx_columns(cursor):
         print(f"Spalte activities.{column} angelegt.")
 
 
-def _ensure_calories_calc_column(cursor):
-    cursor.execute("SHOW COLUMNS FROM activities LIKE 'calories_calc'")
-    if cursor.fetchone():
-        return
+# Kalorien aus Ø Leistung und Fahrzeit (ohne Fahrzeit: Gesamtdauer): kcal = Watt * Sekunden / 1000.
+# Ohne gemessene Leistung wird die aus dem Track geschätzte Leistung (avg_watts_est) verwendet.
+# Als STORED-Spalte berechnet MySQL den Wert für alle bestehenden Touren und bei jedem
+# INSERT/UPDATE neu; ohne Leistungs- oder Zeitwert bleibt er NULL.
+CALORIES_CALC_EXPRESSION = (
+    "ROUND(COALESCE(NULLIF(avg_watts, 0), NULLIF(avg_watts_est, 0))"
+    " * COALESCE(NULLIF(moving_time_s, 0), NULLIF(elapsed_time_s, 0)) / 1000)"
+)
 
-    # Kalorien aus Ø Leistung und Fahrzeit (ohne Fahrzeit: Gesamtdauer): kcal = Watt * Sekunden / 1000.
-    # Als STORED-Spalte berechnet MySQL den Wert für alle bestehenden Touren und bei jedem
-    # INSERT/UPDATE neu; ohne Leistungs- oder Zeitwert bleibt er NULL.
+
+def _ensure_calories_calc_column(cursor):
+    # Geschätzte Ø Leistung (W) für Touren ohne Leistungsmessung; bezogen auf dieselbe Zeitbasis
+    # wie calories_calc, wird beim Anzeigen der Tour berechnet
+    cursor.execute("SHOW COLUMNS FROM activities LIKE 'avg_watts_est'")
+    if not cursor.fetchone():
+        cursor.execute("ALTER TABLE activities ADD COLUMN `avg_watts_est` int DEFAULT NULL")
+        print("Spalte activities.avg_watts_est angelegt.")
+
     cursor.execute(
         """
-        ALTER TABLE activities ADD COLUMN `calories_calc` int
-        GENERATED ALWAYS AS (
-          ROUND(NULLIF(avg_watts, 0) * COALESCE(NULLIF(moving_time_s, 0), NULLIF(elapsed_time_s, 0)) / 1000)
-        ) STORED
+        SELECT GENERATION_EXPRESSION FROM information_schema.COLUMNS
+        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'activities' AND COLUMN_NAME = 'calories_calc'
         """
     )
-    print("Spalte activities.calories_calc angelegt.")
+    row = cursor.fetchone()
+    if row and "avg_watts_est" in str(row[0]):
+        return
+
+    action = "MODIFY COLUMN" if row else "ADD COLUMN"
+    cursor.execute(
+        f"ALTER TABLE activities {action} `calories_calc` int "
+        f"GENERATED ALWAYS AS ({CALORIES_CALC_EXPRESSION}) STORED"
+    )
+    print("Spalte activities.calories_calc angelegt bzw. aktualisiert.")
 
 
 def _ensure_tour_plans_table(cursor):

@@ -1,11 +1,14 @@
 import os
+import shutil
 from datetime import date
 
 from flask import Blueprint, current_app, jsonify, request, send_file
 
 from ..db.database import mysql_connection_wrapper
-from ..services.track_files import MIME_TYPES, track_extension
+from ..services.track_files import MIME_TYPES, load_track_data, parse_track_file, track_extension
+from ..services.track_trim import trim_track_file
 from ..utils import (
+    build_gpx_path,
     activity_type_condition,
     format_date_display,
     format_duration_hm,
@@ -248,6 +251,91 @@ def api_download_gpx(cursor, tour_id):
     except Exception as exc:
         current_app.logger.error("FEHLER beim GPX-Download Tour %s: %s", tour_id, exc)
         return jsonify({"status": "error", "message": str(exc)}), 500
+
+
+# Spalten, die nach dem Kürzen aus der neu eingelesenen Datei übernommen werden (wenn vorhanden);
+# Name, Typ, Bike und Temperaturen bleiben unverändert
+TRIM_UPDATE_COLUMNS = (
+    "activity_date",
+    "elapsed_time_s",
+    "distance_km",
+    "elevation_gain_m",
+    "min_elevation_m",
+    "max_elevation_m",
+    "avg_watts",
+    "max_watts",
+    "calories",
+    "moving_time_s",
+    "max_speed_kmh",
+    "avg_cadence_rpm",
+    "max_cadence_rpm",
+    "avg_heart_rate_bpm",
+    "max_heart_rate_bpm",
+)
+
+
+@tours_bp.route("/api/tours/<int:tour_id>/trim", methods=["POST"])
+@mysql_connection_wrapper
+def api_trim_tour(cursor, tour_id):
+    data = request.get_json(silent=True) or {}
+    try:
+        start_index = int(data.get("start"))
+        end_index = int(data.get("end"))
+        expected_count = int(data["count"]) if data.get("count") is not None else None
+    except (TypeError, ValueError):
+        return jsonify({"status": "error", "message": "Ungültiger Bereich zum Kürzen."}), 400
+
+    cursor.execute("SELECT filename FROM activities WHERE activity_id = %s", (tour_id,))
+    row = cursor.fetchone()
+    if not row:
+        return jsonify({"status": "error", "message": "Tour nicht gefunden."}), 404
+
+    track_path = build_gpx_path(current_app.config["GPX_BASE_PATH"], row.get("filename"))
+    if not track_path or not os.path.exists(track_path):
+        return jsonify({"status": "error", "message": "Tourdatei nicht gefunden."}), 404
+
+    extension = track_extension(track_path)
+    tmp_path = f"{track_path}.trim{extension}"
+    try:
+        trim_track_file(track_path, tmp_path, start_index, end_index, expected_count)
+
+        track_data = parse_track_file(tmp_path)
+        # Min./Max. Höhe aus den verbliebenen Punkten (GPX liefert sie beim Einlesen nicht)
+        coords, _ = load_track_data(tmp_path)
+        elevations = [point[2] for point in coords if point[2] is not None]
+        if elevations:
+            track_data.setdefault("min_elevation_m", round(min(elevations), 1))
+            track_data.setdefault("max_elevation_m", round(max(elevations), 1))
+
+        updates = {column: track_data[column] for column in TRIM_UPDATE_COLUMNS if column in track_data}
+        # Geschätzte Leistung verwerfen, die Detailseite schätzt sie für den gekürzten Track neu
+        updates["avg_watts_est"] = None
+        assignments = ", ".join(f"{column} = %s" for column in updates)
+        cursor.execute(
+            f"UPDATE activities SET {assignments} WHERE activity_id = %s",
+            (*updates.values(), tour_id),
+        )
+
+        # Original einmalig sichern, damit sich das Kürzen rückgängig machen lässt
+        backup_path = f"{track_path}.orig"
+        if not os.path.exists(backup_path):
+            shutil.copy2(track_path, backup_path)
+        os.replace(tmp_path, track_path)
+    except ValueError as exc:
+        return jsonify({"status": "error", "message": str(exc)}), 400
+    except Exception as exc:
+        current_app.logger.error("FEHLER beim Kürzen der Tour %s: %s", tour_id, exc)
+        raise
+    finally:
+        if os.path.exists(tmp_path):
+            os.remove(tmp_path)
+
+    return jsonify({
+        "status": "ok",
+        "tour_id": tour_id,
+        "distance_km": float(updates.get("distance_km") or 0),
+        "elapsed_time_s": updates.get("elapsed_time_s"),
+    })
 
 
 @tours_bp.route("/api/tours/<int:tour_id>", methods=["DELETE"])
