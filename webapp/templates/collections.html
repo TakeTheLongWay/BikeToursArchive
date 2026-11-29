@@ -5,11 +5,13 @@
     <title>Sammlungen</title>
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
     <style>
-        /* Ohne Sammlungen steht nur der Link "Neue Sammlung anlegen" mittig auf der Seite */
+        /* Ohne Sammlungen stehen nur die Links "Neue Sammlung anlegen" und "Sammlung importieren" mittig auf der Seite */
         .collections-empty {
             display: flex;
+            flex-direction: column;
             align-items: center;
             justify-content: center;
+            gap: 16px;
             min-height: calc(100vh - 40px);
         }
 
@@ -77,7 +79,7 @@
             color: #666;
         }
 
-        /* Kachel zum Anlegen einer weiteren Sammlung am Ende des Rasters */
+        /* Kacheln zum Anlegen bzw. Importieren einer weiteren Sammlung am Ende des Rasters */
         .collection-item-new {
             align-items: center;
             justify-content: center;
@@ -85,6 +87,18 @@
             background: transparent;
             border: 2px dashed #c0d3e9;
             box-shadow: none;
+        }
+
+        .import-hint {
+            margin-top: 6px;
+            font-size: 12px;
+            color: #666;
+        }
+
+        /* Der Import lädt alle Touren von Komoot und dauert einen Moment */
+        .collection-form .btn-save:disabled {
+            opacity: 0.7;
+            cursor: wait;
         }
 
         [hidden] {
@@ -111,7 +125,7 @@
 <div id="pageContent">
 
     <!-- Übersicht; bei einem Fehler im Formular wird direkt das Formular gezeigt -->
-    <div id="collectionsOverview" {% if error %}hidden{% endif %}>
+    <div id="collectionsOverview" {% if error or import_error %}hidden{% endif %}>
         {% if collections %}
             <div class="collections-grid">
                 {% for c in collections %}
@@ -128,10 +142,14 @@
                 <div class="collection-item collection-item-new">
                     <button type="button" class="collection-new-link" data-new-collection>Neue Sammlung anlegen</button>
                 </div>
+                <div class="collection-item collection-item-new">
+                    <button type="button" class="collection-new-link" data-import-collection>Sammlung importieren</button>
+                </div>
             </div>
         {% else %}
             <div class="collections-empty">
                 <button type="button" class="collection-new-link" data-new-collection>Neue Sammlung anlegen</button>
+                <button type="button" class="collection-new-link" data-import-collection>Sammlung importieren</button>
             </div>
         {% endif %}
     </div>
@@ -139,6 +157,27 @@
     {% set form_action = url_for('pages.collections') %}
     {% set initial_name = "" %}
     {% include "_collection_form.html" %}
+
+    <!-- Import einer Komoot-Collection: Name, Titelbild und alle Touren -->
+    <div class="collection-form-wrapper" id="importFormWrapper" {% if not import_error %}hidden{% endif %}>
+        <form class="collection-form" id="importForm" method="POST" action="{{ url_for('pages.collection_import') }}">
+            {% if import_error %}
+                <div class="msg-error">{{ import_error }}</div>
+            {% endif %}
+
+            <div class="detail-row">
+                <label for="komoot-url">Link zur Komoot-Collection</label>
+                <input type="text" name="komoot_url" id="komoot-url" value="{{ import_url }}"
+                       placeholder="https://www.komoot.com/de-de/collection/1234567/-name" autocomplete="off" required>
+                <div class="import-hint">Übernommen werden Name, Titelbild und alle Touren der Collection.</div>
+            </div>
+
+            <div class="form-actions">
+                <button type="button" class="btn-cancel" id="importCancel">Abbrechen</button>
+                <button type="submit" class="btn-save" id="importSubmit">Importieren</button>
+            </div>
+        </form>
+    </div>
 </div>
 
 <script>
@@ -151,6 +190,35 @@
             collectionForm.show();
         });
     });
+
+    const importWrapper = document.getElementById("importFormWrapper");
+    const importForm = document.getElementById("importForm");
+    const importUrl = document.getElementById("komoot-url");
+    const importSubmit = document.getElementById("importSubmit");
+
+    document.querySelectorAll("[data-import-collection]").forEach((button) => {
+        button.addEventListener("click", () => {
+            overview.hidden = true;
+            importWrapper.hidden = false;
+            importUrl.focus();
+        });
+    });
+
+    document.getElementById("importCancel").addEventListener("click", () => {
+        importUrl.value = "";
+        importForm.querySelector(".msg-error")?.remove();
+        importWrapper.hidden = true;
+        overview.hidden = false;
+    });
+
+    importForm.addEventListener("submit", () => {
+        importSubmit.disabled = true;
+        importSubmit.textContent = "Importiere…";
+    });
+
+    if (!importWrapper.hidden) {
+        importUrl.focus();
+    }
 </script>
 
 </body>

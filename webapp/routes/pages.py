@@ -8,6 +8,8 @@ from flask import Blueprint, current_app, jsonify, redirect, render_template, re
 from datetime import date, datetime
 from ..db.database import HOMEBASE_SETTINGS, mysql_connection_wrapper
 from ..services.biketracker_source import BikeTrackerSourceError, get_source
+from ..services.komoot import KomootImportError, fetch_collection
+from ..services.plan_import import import_position, insert_plan_track
 from ..services.power_estimate import estimate_avg_watts
 from ..services.track_files import load_track_data, track_extension
 from ..utils import build_gpx_path, format_date_display, format_duration_hm
@@ -431,6 +433,10 @@ def collections(cursor):
                 # Post/Redirect/Get, damit ein Neuladen die Sammlung nicht doppelt anlegt
                 return redirect(url_for("pages.collections"))
 
+    return _render_collections(cursor, error=error, form_name=form_name, form_image_url=form_image_url)
+
+
+def _render_collections(cursor, error=None, form_name="", form_image_url="", import_error=None, import_url=""):
     cursor.execute(
         """
         SELECT c.id, c.name, c.image IS NOT NULL AS has_image, COUNT(ctp.tour_plan_id) AS track_count
@@ -446,7 +452,52 @@ def collections(cursor):
         error=error,
         form_name=form_name,
         form_image_url=form_image_url,
+        import_error=import_error,
+        import_url=import_url,
     )
+
+
+@pages_bp.route("/sammlungen/importieren", methods=["POST"])
+@mysql_connection_wrapper
+def collection_import(cursor):
+    """Komoot-Collection als neue Sammlung anlegen: Name, Titelbild und alle Touren."""
+    import_url = (request.form.get("komoot_url") or "").strip()
+    if not import_url:
+        return _render_collections(cursor, import_error="Bitte den Link einer Komoot-Collection eingeben.")
+
+    # Erst alles von Komoot laden, dann schreiben, damit kein halber Import entsteht
+    try:
+        komoot = fetch_collection(import_url, current_app.config["PLANNING_ACTIVITIES"])
+    except KomootImportError as exc:
+        return _render_collections(cursor, import_error=str(exc), import_url=import_url)
+    except Exception as exc:
+        current_app.logger.exception("Komoot-Import von %s fehlgeschlagen", import_url)
+        return _render_collections(cursor, import_error=f"Import fehlgeschlagen: {exc}", import_url=import_url)
+
+    image, image_mimetype = None, None
+    if komoot["cover_image_url"]:
+        try:
+            image, image_mimetype = _download_collection_image(komoot["cover_image_url"])
+        except ValueError as exc:
+            # Ohne Bild trotzdem importieren; das Bild lässt sich auf der Sammlungsseite nachtragen
+            current_app.logger.warning("Komoot-Titelbild nicht übernommen: %s", exc)
+
+    try:
+        cursor.execute(
+            "INSERT INTO collections (name, image, image_mimetype) VALUES (%s, %s, %s)",
+            (komoot["name"], image, image_mimetype),
+        )
+    except mysql.connector.IntegrityError:
+        return _render_collections(
+            cursor, import_error=f"Eine Sammlung '{komoot['name']}' gibt es bereits.", import_url=import_url
+        )
+    collection_id = cursor.lastrowid
+
+    before_current = import_position(cursor)
+    for plan_track in komoot["plan_tracks"]:
+        insert_plan_track(cursor, collection_id, plan_track, before_current)
+
+    return redirect(url_for("pages.collection_detail", collection_id=collection_id))
 
 
 def _load_plan_json(value):

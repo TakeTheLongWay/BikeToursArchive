@@ -1,10 +1,10 @@
-import json
 import os
 
 from flask import Blueprint, current_app, jsonify, request
 
 from ..db.database import mysql_connection_wrapper
 from ..services.gpx_utils import parse_gpx_plan_tracks
+from ..services.plan_import import import_position, insert_plan_track
 
 collections_bp = Blueprint("collections", __name__)
 
@@ -112,10 +112,7 @@ def api_collection_import_gpx(cursor, collection_id):
     if activity not in activities:
         return jsonify({"status": "error", "message": f"Unbekannte Aktivität: {activity}"}), 400
 
-    # "Planen" setzt die zuletzt bearbeitete Planung fort; importierte Tracks werden daher
-    # knapp vor diese einsortiert, damit sie die laufende Planung nicht verdrängen
-    cursor.execute("SELECT MAX(updated_at) - INTERVAL 1000 MICROSECOND AS before_current FROM tour_plans")
-    before_current = cursor.fetchone()["before_current"]
+    before_current = import_position(cursor)
 
     imported = []
     errors = []
@@ -136,20 +133,7 @@ def api_collection_import_gpx(cursor, collection_id):
             continue
 
         for plan_track in plan_tracks:
-            # Import gilt direkt als gespeicherter Stand, damit der Track überall als fertig erscheint
-            draft = json.dumps({"track": plan_track["track"]})
-            cursor.execute(
-                """
-                INSERT INTO tour_plans (name, draft, saved_data, saved_at, updated_at)
-                VALUES (%s, %s, %s, NOW(), COALESCE(%s, NOW(3)))
-                """,
-                (plan_track["name"], draft, draft, before_current),
-            )
-            plan_id = cursor.lastrowid
-            cursor.execute(
-                "INSERT INTO collection_tour_plans (collection_id, tour_plan_id) VALUES (%s, %s)",
-                (collection_id, plan_id),
-            )
+            plan_id = insert_plan_track(cursor, collection_id, plan_track, before_current)
             imported.append({"id": plan_id, "name": plan_track["name"]})
 
     return jsonify({"status": "ok", "imported": imported, "errors": errors})
