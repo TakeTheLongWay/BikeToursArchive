@@ -92,7 +92,20 @@ def api_tours(cursor):
 @tours_bp.route("/api/tour-names", methods=["GET"])
 @mysql_connection_wrapper
 def api_tour_names(cursor):
-    cursor.execute("SELECT name FROM tour_names ORDER BY name ASC")
+    # Zuletzt verwendete Namen (jüngste Tour mit diesem Namen) zuoberst,
+    # nie verwendete Namen alphabetisch am Ende
+    cursor.execute(
+        """
+        SELECT tn.name
+        FROM tour_names tn
+        LEFT JOIN (
+            SELECT TRIM(activity_name) AS name, MAX(activity_date) AS last_used
+            FROM activities
+            GROUP BY TRIM(activity_name)
+        ) a ON a.name = tn.name
+        ORDER BY a.last_used IS NULL, a.last_used DESC, tn.name ASC
+        """
+    )
     return jsonify([row["name"] for row in cursor.fetchall()])
 
 

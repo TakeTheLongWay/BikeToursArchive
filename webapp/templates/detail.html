@@ -842,7 +842,10 @@
                 showLayer(cutEndLine, endCut);
                 showLayer(trimStartMarker, startCut);
                 showLayer(trimEndMarker, endCut);
-                poly.bringToFront();
+                // Nur bei sichtbaren Schnittlinien nötig; vor dem ersten Zeichnen der Karte
+                // (fitBounds läuft per setTimeout) hat die Linie noch keinen SVG-Pfad und
+                // bringToFront würde werfen und damit den Rest von window.onload abbrechen
+                if (startCut || endCut) poly.bringToFront();
                 elevationChart.draw();
             };
 
@@ -1081,14 +1084,10 @@
             renderTourNameOptions();
         }
 
-        // Häufige Pendelfahrten stehen immer ganz oben in der Auswahl
-        const PINNED_TOUR_NAMES = ["Fahrt zur Arbeit", "Fahrt nach Hause"];
-
+        // Reihenfolge kommt von der API: zuletzt verwendete Namen zuoberst
         function renderTourNameOptions() {
             tourNameList.innerHTML = "";
-            const pinned = PINNED_TOUR_NAMES.map((n) => n.toLowerCase());
-            const others = tourNames.filter((name) => !pinned.includes(name.toLowerCase()));
-            [...PINNED_TOUR_NAMES, ...others].forEach((name) => {
+            tourNames.forEach((name) => {
                 const option = document.createElement("option");
                 option.value = name;
                 tourNameList.appendChild(option);
@@ -1099,12 +1098,9 @@
             if (tourNames === null) {
                 return;
             }
-            const exists = tourNames.some((n) => n.toLowerCase() === name.toLowerCase());
-            if (!exists) {
-                tourNames.push(name);
-                tourNames.sort((a, b) => a.localeCompare(b, "de"));
-                renderTourNameOptions();
-            }
+            // Gerade vergebener Name rückt an die Spitze der Auswahl
+            tourNames = [name, ...tourNames.filter((n) => n.toLowerCase() !== name.toLowerCase())];
+            renderTourNameOptions();
         }
 
         function closeEditor() {
